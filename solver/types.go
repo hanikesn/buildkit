@@ -119,8 +119,10 @@ type CacheExportOpt struct {
 	CompressionOpt *compression.Config
 	// ExportRoots defines if records for root vertexes should be exported.
 	ExportRoots bool
-	// IgnoreBacklinks defines if other cache chains for same result that did not
-	// participate in the current build should be exported.
+	// IgnoreBacklinks defines if links to the exported records that the current
+	// build did not follow should be exported. Only links from root records and
+	// from records of the same export are followed, chains of other builds for
+	// the same result are not exported.
 	IgnoreBacklinks bool
 }
 

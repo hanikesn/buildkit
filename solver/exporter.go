@@ -19,12 +19,41 @@ type exporter struct {
 	override *bool
 }
 
-func addBacklinks(t CacheExporterTarget, cm *cacheManager, id string, bkm map[string][]CacheExporterRecord) ([]CacheExporterRecord, error) {
+var errStopWalk = errors.New("stop walk")
+
+func hasBacklinks(cm *cacheManager, id string) (bool, error) {
+	err := cm.backend.WalkBacklinks(id, func(string, CacheInfoLink) error {
+		return errStopWalk
+	})
+	if errors.Is(err, errStopWalk) {
+		return true, nil
+	}
+	return false, err
+}
+
+// addBacklinks adds the links that lead to key id in cm but were not followed
+// by the current build. carried is false for the key of an exported record
+// and true for a key reached through one of its backlinks.
+func addBacklinks(t CacheExporterTarget, cm *cacheManager, id string, bkm map[string][]CacheExporterRecord, carried bool) ([]CacheExporterRecord, error) {
 	out, ok := bkm[id]
 	if ok && out != nil {
 		return out, nil
 	} else if ok && out == nil {
 		return nil, nil
+	}
+	if carried {
+		// Keep roots: content based keys are roots, and a fully cached build
+		// doesn't compute them again. Other keys belong to chains of other
+		// builds, which a cache imported and exported in a loop would carry
+		// forever.
+		isChain, err := hasBacklinks(cm, id)
+		if err != nil {
+			return nil, err
+		}
+		if isChain {
+			// not memoized, the current build may still export this key
+			return nil, nil
+		}
 	}
 	bkm[id] = nil
 
@@ -32,7 +61,7 @@ func addBacklinks(t CacheExporterTarget, cm *cacheManager, id string, bkm map[st
 	isRoot := true
 	if err := cm.backend.WalkBacklinks(id, func(id string, link CacheInfoLink) error {
 		isRoot = false
-		recs, err := addBacklinks(t, cm, id, bkm)
+		recs, err := addBacklinks(t, cm, id, bkm, true)
 		if err != nil { // TODO: should we continue on error?
 			return err
 		}
@@ -262,7 +291,7 @@ func (e *exporter) ExportTo(ctx context.Context, t CacheExporterTarget, opt Cach
 
 	if !opt.IgnoreBacklinks {
 		for cm, id := range k.ids {
-			_, err := addBacklinks(t, cm, id, bkm)
+			_, err := addBacklinks(t, cm, id, bkm, false)
 			if err != nil {
 				return nil, err
 			}
